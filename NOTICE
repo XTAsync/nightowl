@@ -1,0 +1,11 @@
+This project combines and modifies work from two repositories.
+
+1. discord-afk-voice-bot (https://github.com/ditzakira/discord-afk-voice-bot)
+   MIT License, see LICENSE.
+   src/logger.js is unchanged. src/index.js, src/voice.js and src/silence.js are modified.
+
+2. Cicada (https://github.com/wquguru/cicada)
+   Apache License 2.0, see LICENSE-APACHE.
+   src/ai.js, src/heard.js and the speech gate in src/session.js are JavaScript
+   adaptations (modified and reduced) of linux/cicada/core/providers.py,
+   ling.py, translator.py, segmenter.py and notes.py.
