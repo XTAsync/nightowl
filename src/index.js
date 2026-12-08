@@ -22,28 +22,41 @@ const voice = new VoiceManager(client, config.channelId, config.reconnectDelay);
 const ai = config.ai ? new AIClient(config.ai) : null;
 const handler = createHandler({ config, voice, ai });
 
+// A slow network can time out the voice join. Retry that; fail on anything else.
+async function joinWithRetry() {
+  while (!voice.destroyed) {
+    try {
+      return await voice.connect();
+    } catch (err) {
+      if (err.name !== 'AbortError') throw err;
+      logger.warn('Voice join timed out. Retrying...');
+      await new Promise((resolve) => setTimeout(resolve, config.reconnectDelay));
+    }
+  }
+  return null;
+}
+
 client.once(Events.ClientReady, async () => {
   logger.info('Logged in as ' + client.user.tag);
   client.user.setActivity('AFK in Voice', { type: ActivityType.Custom });
   try {
-    const channel = await voice.connect();
-    await channel.guild.commands.set(definitions);
+    // Register commands first, so they get an answer while voice is still joining.
+    const target = await client.channels.fetch(config.channelId);
+    if (!target?.isVoiceBased()) throw new Error('VOICE_CHANNEL_ID is not a voice channel.');
+    await target.guild.commands.set(definitions);
     client.on(Events.InteractionCreate, (interaction) => {
-      if (interaction.guildId === channel.guild.id) handler.onInteraction(interaction);
+      if (interaction.guildId === target.guild.id) handler.onInteraction(interaction);
     });
-    logger.info('Ready. Slash commands registered.');
+    logger.info('Slash commands registered.');
+    if (await joinWithRetry()) logger.info('Ready.');
   } catch (err) {
     logger.error('Startup failed: ' + err.message);
     process.exit(1);
   }
 });
 
-// If someone moves the bot, stop listening: the people there were never told.
 client.on(Events.VoiceStateUpdate, (oldState, newState) => {
-  if (newState.id !== client.user?.id) return;
-  if (newState.channelId && newState.channelId !== config.channelId) {
-    handler.endSession().catch((err) => logger.error(err.message));
-  }
+  handler.onVoiceState(oldState, newState, client.user?.id);
 });
 
 client.on(Events.Error, (err) => logger.error('Client error: ' + err.message));

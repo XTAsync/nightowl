@@ -2,7 +2,9 @@
 
 A Discord bot that stays in one voice channel around the clock and, on request, transcribes and translates the people who opt in, then writes meeting notes.
 
-**Test status:** 6 offline tests pass on Node 22 (fake voice receiver, local fake AI server). It has **not** connected to Discord, received real voice, called a real AI service, or been built with Docker.
+**Status:** the offline tests pass. On a real phone (Termux) the bot has logged in, joined voice, registered commands and captured speech. A successful translation from a real AI service has not been confirmed yet. Docker is untested.
+
+**Commands:** everyone can use `/listen`, `/notes`, `/status`, `/optin` and `/optout`. `/stop` works for whoever started the session, or anyone with Manage Server. Listening also stops when the voice channel has been empty for a minute. Anyone who can start a session can spend your AI quota.
 
 ## 1. Verified findings
 
@@ -101,11 +103,10 @@ nightowl/
 
 2. **Unzip and install.**
    ```bash
-   unzip nightowl.zip && cd nightowl
+   git clone https://github.com/XTAsync/nightowl.git && cd nightowl
    npm ci
    npm test
    ```
-   If you copied the files by hand, run `npm install` instead of `npm ci`, and copy the two license files from the original repos.
 
 3. **Create the Discord bot.** In the [Developer Portal](https://discord.com/developers/applications): New Application → **Bot** → Reset Token → copy it. Leave all three Privileged Gateway Intents **off**; the code uses only `Guilds` and `GuildVoiceStates`.
 
@@ -131,7 +132,7 @@ nightowl/
    ```bash
    npm start
    ```
-   Expect `Voice connection established.` and `Ready. Slash commands registered.`
+   Expect `Slash commands registered.`, `Voice connection established.` and `Ready.`
 
 9. **Test in this order.**
 
@@ -146,26 +147,24 @@ nightowl/
    | `/optout`, then speak | Nothing new posted |
    | `/stop` | Final notes; bot is deafened again |
 
-   `/listen`, `/stop`, `/notes` and `/status` need the **Manage Server** permission by default.
+   `/stop` works only for the person who started the session or someone with **Manage Server**.
 
 10. **Deploy 24/7 on a Linux server** (a small VPS such as a DigitalOcean droplet). Install Docker with the Compose plugin ([instructions](https://docs.docker.com/engine/install/)), then:
     ```bash
-    # on your computer or Termux
-    scp nightowl.zip USER@SERVER_IP:~
-    # on the server
+    # from your computer or Termux
     ssh USER@SERVER_IP
-    unzip nightowl.zip && cd nightowl
+    git clone https://github.com/XTAsync/nightowl.git && cd nightowl
     cp .env.example .env && chmod 600 .env && nano .env
     docker compose up -d --build
     docker compose logs -f
     ```
     `restart: unless-stopped` brings it back after crashes and reboots (with the Docker service enabled). Run only **one** copy per token.
 
-11. **Phone only (Termux), untested.**
+11. **Phone only (Termux).**
     ```bash
-    pkg install nodejs-lts unzip
+    pkg install git nodejs-lts
     node -v                 # needs 22.12+
-    # unzip into Termux home, not /storage/emulated/0
+    # clone into Termux home, not /storage/emulated/0
     cd ~/nightowl && npm ci
     termux-wake-lock && npm start
     ```
@@ -188,6 +187,6 @@ Telegram could be a remote control or alert channel (for example, "bot went offl
 
 ## Known limits
 
-- If notes fail on `/stop`, they can't be regenerated; the posted lines remain in the channel.
+- If notes fail, the bot attaches the plain transcript instead.
 - At most 8 segments wait for the AI service; more are dropped with a warning.
 - Only the last 1,500 lines feed the notes.

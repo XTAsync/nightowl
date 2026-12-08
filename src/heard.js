@@ -35,7 +35,7 @@ function isNoise(original) {
 function parseHeard(reply, target) {
   const fields = {};
   for (const line of reply.split('</think>').pop().split('\n')) {
-    const match = line.trim().match(/^(LANG|ORIGINAL|TRANSLATION):\s*(.*)$/i);
+    const match = line.replace(/\*\*(LANG|ORIGINAL|TRANSLATION):?\*\*:?/i, '$1:').trim().match(/^(LANG|ORIGINAL|TRANSLATION):\s*(.*)$/i);
     if (match) fields[match[1].toUpperCase()] = match[2].trim();
   }
   const original = fields.ORIGINAL;

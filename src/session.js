@@ -12,6 +12,15 @@ const FRAME = 480;
 const MAX_PENDING = 8;
 const MAX_LINES = 1500;
 
+/** A short reason that is safe to show in Discord (the full error is only logged). */
+function explain(message) {
+  if (/HTTP (401|403)/.test(message)) return 'the AI key was rejected';
+  if (/HTTP 402/.test(message)) return 'the AI account has no credit';
+  if (/HTTP 404/.test(message)) return 'the AI model or address was not found';
+  if (/HTTP 429/.test(message)) return 'the AI request limit was reached';
+  return 'the AI service returned an error or could not be reached';
+}
+
 function isSpeech(pcm) {
   let loud = 0;
   for (let at = 0; at + FRAME * 2 <= pcm.length; at += FRAME * 2) {
@@ -44,7 +53,9 @@ function toWav(pcm) {
 
 /** One listening session: per-user audio in, translated lines out. */
 class ListenSession {
-  constructor({ ai, target, send, nameFor }) {
+  constructor({ ai, target, send, post, nameFor }) {
+    this.post = post;
+    this.warned = false; // one notice per run of failures
     this.ai = ai;
     this.target = target;
     this.send = send;
@@ -135,9 +146,17 @@ class ListenSession {
         user: heard.hearInstruction(this.target),
         audio: toWav(pcm),
       })
-      .then((reply) => heard.parseHeard(reply, this.target))
-      .catch((err) => {
+      .then((reply) => {
+        this.warned = false;
+        return heard.parseHeard(reply, this.target);
+      })
+      .catch(async (err) => {
         logger.error('Transcription failed:', err.message);
+        if (!this.warned) {
+          this.warned = true;
+          await this.send(`⚠️ Translation is failing: ${explain(err.message)}.`)
+            .catch((e) => logger.error('Could not post a warning:', e.message));
+        }
         return null;
       });
 
@@ -145,7 +164,7 @@ class ListenSession {
     this.tail = this.tail.then(async () => {
       const result = await request;
       this.pending--;
-      if (!result) return;
+      if (!result || !this.consented.has(userId)) return; // opted out while waiting
       try {
         const speaker = await this.nameFor(userId);
         this.lines.push({ speaker, ...result });
@@ -156,6 +175,12 @@ class ListenSession {
         logger.error('Could not post a line:', err.message);
       }
     });
+  }
+
+  transcript() {
+    return this.lines
+      .map((l) => `${l.speaker}: ${l.original}${l.translation ? ` (${l.translation})` : ''}`)
+      .join('\n');
   }
 
   async notes() {

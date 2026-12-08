@@ -51,9 +51,9 @@ class AIClient {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
       });
-      if (res.status === 429 && attempt < 2) {
+      if ((res.status === 429 || res.status === 503) && attempt < 2) {
         const wait = Number(res.headers.get('retry-after')) || (attempt + 1) * 2;
-        logger.warn(`AI service rate limit, retrying in ${wait}s`);
+        logger.warn(`AI service busy (HTTP ${res.status}), retrying in ${wait}s`);
         await sleep(Math.min(wait, 30) * 1000);
         continue;
       }

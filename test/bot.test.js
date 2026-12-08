@@ -104,6 +104,7 @@ test('commands: listen undeafens, opt-in works, stop deafens again', async () =>
   const replies = [];
   const run = (commandName) => handler.onInteraction({
     commandName, user: { id: 'u1' }, channel: {}, guild: {}, options: { getString: () => null },
+    appPermissions: { has: () => true },
     isChatInputCommand: () => true,
     reply: async (m) => replies.push(m.content),
     deferReply: async () => {},
@@ -130,4 +131,92 @@ test('after a reconnect, a user who was mid-sentence can be captured again', asy
   second.receiver.speaking.emit('start', 'u1');
   assert.strictEqual(subscribed.length, 2);
   await session.stop();
+});
+
+// A handler with a fake Discord around it.
+function harness({ ai = {}, state = 'ready', emptyGraceMs = 10 } = {}) {
+  const sent = [];
+  const channel = { send: async (m) => sent.push(m) };
+  const states = [];
+  const speaking = new EventEmitter();
+  const voice = { connection: { receiver: { speaking }, state: { status: state } }, setListening: (on) => states.push(on) };
+  const handler = createHandler({ config: { targetLanguage: 'en', channelId: 'vc' }, voice, ai, emptyGraceMs });
+  const run = async (commandName, { user = 'starter', manager = false, language = null, canPost = true } = {}) => {
+    let reply;
+    await handler.onInteraction({
+      commandName, user: { id: user }, channel, guild: {}, options: { getString: () => language },
+      appPermissions: { has: () => canPost }, memberPermissions: { has: () => manager },
+      isChatInputCommand: () => true,
+      reply: async (m) => (reply = m), deferReply: async () => {}, editReply: async (m) => (reply = m),
+    });
+    return reply;
+  };
+  return { handler, run, sent, states };
+}
+
+test('every command is visible to everyone', () => {
+  for (const definition of definitions) assert.ok(!definition.default_member_permissions, definition.name);
+});
+
+test('/stop: only the starter or a server manager', async () => {
+  const { run, states } = harness();
+  await run('listen');
+  assert.match((await run('stop', { user: 'other' })).content, /Only the person who started/);
+  assert.deepStrictEqual(states, [true]);
+  await run('stop', { user: 'other', manager: true });
+  assert.deepStrictEqual(states, [true, false]);
+});
+
+test('/listen refuses when not ready, on a bad language, or when it cannot post', async () => {
+  assert.match((await harness({ state: 'connecting' }).run('listen')).content, /still joining/);
+  assert.match((await harness().run('listen', { language: 'say hi!' })).content, /language code/);
+  assert.match((await harness().run('listen', { canPost: false })).content, /cannot post/);
+});
+
+test('an empty channel stops the session; someone returning cancels that', async () => {
+  const { handler, run, states, sent } = harness();
+  await run('listen');
+  const voiceState = (people) => ({
+    id: 'u', channelId: null,
+    guild: { voiceStates: { cache: { some: (fn) => people.map((id) => ({ id, channelId: 'vc' })).some(fn) } } },
+  });
+  handler.onVoiceState({ channelId: 'vc' }, voiceState(['bot']), 'bot');
+  handler.onVoiceState({ channelId: null }, voiceState(['bot', 'u']), 'bot');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepStrictEqual(states, [true]);
+  handler.onVoiceState({ channelId: 'vc' }, voiceState(['bot']), 'bot');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepStrictEqual(states, [true, false]);
+  assert.match(sent[0].content, /Everyone left/);
+});
+
+test('failures are reported once in Discord without the raw error', async () => {
+  const posted = [];
+  const ai = { chat: async () => { throw new Error('AI service HTTP 402: secret-detail'); } };
+  const session = new ListenSession({ ai, target: 'en', send: async (m) => posted.push(m), nameFor: async () => 'x' });
+  const loud = Buffer.alloc(32000);
+  for (let i = 0; i < loud.length; i += 2) loud.writeInt16LE(i % 4 ? 8000 : -8000, i);
+  session.consented.add('u1');
+  session._submit('u1', loud);
+  session._submit('u1', loud);
+  await session.tail;
+  assert.deepStrictEqual(posted, ['⚠️ Translation is failing: the AI account has no credit.']);
+});
+
+test('a line still in flight is dropped after /optout; failed notes give the transcript', async () => {
+  let release;
+  const ai = { chat: () => new Promise((r) => (release = r)) };
+  const posted = [];
+  const session = new ListenSession({ ai, target: 'en', send: async (m) => posted.push(m), nameFor: async () => 'x' });
+  const loud = Buffer.alloc(32000);
+  for (let i = 0; i < loud.length; i += 2) loud.writeInt16LE(i % 4 ? 8000 : -8000, i);
+  session.consented.add('u1');
+  session._submit('u1', loud);
+  session.optOut('u1');
+  release('**LANG:** sw\n**ORIGINAL:** Habari\n**TRANSLATION:** Hello');
+  await session.tail;
+  assert.deepStrictEqual(posted, []);
+  assert.strictEqual(parseHeard('**LANG:** sw\n**ORIGINAL:** Habari\n**TRANSLATION:** Hello', 'en').translation, 'Hello');
+  session.lines.push({ speaker: 'A', original: 'Habari', translation: 'Hello' });
+  assert.strictEqual(session.transcript(), 'A: Habari (Hello)');
 });
